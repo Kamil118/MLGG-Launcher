@@ -8,7 +8,6 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq.Expressions;
 using System.Net.Http;
-using System.Runtime.CompilerServices;
 using System.Security.Policy;
 using System.Text;
 using System.Text.Json;
@@ -197,8 +196,6 @@ namespace MLGG_Launcher
                 saveCurrentConfigFile();
             }
 
-            gamePathTB.Text = gamePath;
-
         }
 
         void setMainAction(mainButtonAction ac)
@@ -215,7 +212,7 @@ namespace MLGG_Launcher
             }
         }
 
-        private async Task checkForUpdates()
+        private async void checkForUpdates()
         {
             bool acquired = false;
             try
@@ -391,7 +388,14 @@ namespace MLGG_Launcher
             }
         }
 
-        async void updateTheGame()
+        void updateTheGame()
+        {
+            //todo: cleanup
+            updateTheGameTask();
+        }
+
+        //it's not a task anymore, I know
+        async void updateTheGameTask()
             {
             //wait until update check finishes
             bool acquired;
@@ -412,14 +416,34 @@ namespace MLGG_Launcher
                 return;
             }
 
-            if(downloadURL != String.Empty)
+            checkIfGameIsRunningAndClose();
+            var start = DateTime.Now;
+                while(downloadURL == String.Empty)
+                    {
+                        await Task.Delay(100);
+                        if(DateTime.Now >=  start + TimeSpan.FromSeconds(10))
+                        {
+                    showError("Failed to fetch update url");
+                    return;
+                        }
+                    }
+
+                //wait until update check is finished
+            try
             {
-                installTargetVersion();
+                isCheckInProgress.WaitOne(TimeSpan.FromSeconds(10));
             }
+            finally
+            {
+                isCheckInProgress.ReleaseMutex();
+            }
+
+
+            installTargetVersion();
             
             }
 
-        private async void MainButtonAction(object sender, RoutedEventArgs e)
+        private void MainButtonAction(object sender, RoutedEventArgs e)
         {
             switch (currentMainAction)
             {
@@ -428,7 +452,7 @@ namespace MLGG_Launcher
                     startTheGame();
                     break;
                 case mainButtonAction.install:
-                    await checkForUpdates();
+                    checkForUpdates();
                     updateTheGame();
                     break;
                 case mainButtonAction.update:
@@ -440,28 +464,15 @@ namespace MLGG_Launcher
 
         }
 
-        private async void PickGameFolder(object sender, RoutedEventArgs e)
+        private void PickGameFolder(object sender, RoutedEventArgs e)
         {
-
-            string initDir = Environment.CurrentDirectory;
-
-            if(Directory.Exists(defaultPath))
-            {
-                initDir = System.IO.Path.GetFullPath(defaultPath);
-            }
-
-            if (Directory.Exists(gamePath))
-            {
-                initDir = System.IO.Path.GetFullPath(defaultPath);
-            }
-
             var dialog = new OpenFolderDialog
             {
                 Title = "Select Muv Luv Girls Garden X game folder",
 
                 Multiselect = false,
 
-                InitialDirectory = initDir
+                InitialDirectory = Environment.CurrentDirectory
             };
 
             if (dialog.ShowDialog() == true)
@@ -472,15 +483,11 @@ namespace MLGG_Launcher
                 lastVersion = "unknown";
                 if(System.IO.Path.Exists(expectedExecutableLocation))
                 {
-                    await checkForUpdates();
-
                     var res = MessageBox.Show("Found game files at specified location, do you want to download the newest version?", "Game Found", MessageBoxButton.YesNo, MessageBoxImage.Question);
-                    if (res == MessageBoxResult.No)
+                    if (res == MessageBoxResult.Yes)
                     {
-                        lastVersion = lastVersion = System.IO.Path.GetFileName(new Uri(downloadURL).AbsolutePath);
-                        setMainAction(mainButtonAction.run);
+                        checkForUpdates();
                     }
-                    //check updates should have marked the game as to-update already.
                 }
                 else
                 {
@@ -590,9 +597,9 @@ namespace MLGG_Launcher
             gamePathTB.Text = gamePath;
         }
 
-        private async void Redownload(object sender, RoutedEventArgs e)
+        private void Redownload(object sender, RoutedEventArgs e)
         {
-            await checkForUpdates();
+            checkForUpdates();
             updateTheGame();
         }
 
