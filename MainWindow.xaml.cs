@@ -1,4 +1,4 @@
-using Microsoft.Web.WebView2.Core;
+﻿using Microsoft.Web.WebView2.Core;
 using Microsoft.Win32;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
@@ -45,7 +45,6 @@ namespace MLGG_Launcher
         static readonly Dictionary<mainButtonAction, string> mainButtonLabel = new()
         {
             [mainButtonAction.install] = "Install",
-
             [mainButtonAction.update] = "Update",
             [mainButtonAction.checking] = "Checking For Updates... (Click to play anyway)",
             [mainButtonAction.run] = "Launch",
@@ -561,6 +560,7 @@ namespace MLGG_Launcher
 
         private async void Window_ContentRendered(object sender, EventArgs e)
         {
+            checkForLauncherUpdates();
             if (config.isGameInstalled)
                 if (config.autoBoot)
                 {
@@ -572,7 +572,14 @@ namespace MLGG_Launcher
                 }
 
         }
+
+        private void githubButton_Click(object sender, RoutedEventArgs e)
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "https://github.com/Kamil118/MLGG-Launcher/releases/latest",
+                UseShellExecute = true
+            });
+        }
     }
-
-
 }
