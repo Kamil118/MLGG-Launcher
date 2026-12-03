@@ -1,4 +1,4 @@
-﻿using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Core;
 using Microsoft.Win32;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
@@ -8,6 +8,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq.Expressions;
 using System.Net.Http;
+using System.Runtime.CompilerServices;
 using System.Security.Policy;
 using System.Text;
 using System.Text.Json;
@@ -34,11 +35,10 @@ namespace MLGG_Launcher
     /// </summary>
     public partial class MainWindow : Window
     {
-        private readonly string defaultPath = "./game";
-        private readonly string configFile = "./mlggconfig.conf";
-        private string exec_name = "muv_luv_girlsgardenx_cl.exe";
+        readonly string githubManifestUrl = "https://raw.githubusercontent.com/Kamil118/MLGG-Launcher/refs/heads/main/versionmanifest";
+        readonly int manifestVersion = 1;
 
-        private string store_url = "https://www.ero-labs.com/en/game/muv-luv-girls-garden-x";
+        Config config;
 
         FileStream? fileDownloadStream;
 
@@ -53,13 +53,7 @@ namespace MLGG_Launcher
 
         };
 
-        private string gamePath = string.Empty;
-        private string lastVersion = string.Empty;
-
         private volatile string downloadURL = string.Empty;
-
-        private string expectedExecutableLocation = string.Empty;
-        private bool InstallInitialized = false;
 
         System.Threading.Mutex isCheckInProgress = new Mutex();
         System.Threading.Mutex isDownloadInProgress = new Mutex();
@@ -83,119 +77,59 @@ namespace MLGG_Launcher
         public MainWindow()
         {
             InitializeComponent();
-            initConfig();
-            
+            config = new Config(this);
+            gamePathTB.Text = config.gamePath;
+            autoCheckbox.IsChecked = config.autoBoot;
         }
 
         protected override void OnSourceInitialized(EventArgs e)
         {
             base.OnSourceInitialized(e);
 
-            if (!InstallInitialized)
+            if (!config.isGameInstalled)
             {
                 setMainAction(mainButtonAction.install);
             }
-            else
-            {
-                checkForUpdates();
-            }
-        }
-        private void showError(string message)
-        {
-            MessageBox.Show(message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+
+            
+            
         }
 
-        private void saveCurrentConfigFile()
+        async void checkForLauncherUpdates()
         {
             try
             {
-                using TextWriter w = new StreamWriter(configFile);
-                w.Write($"gamePath={gamePath}\n");
-                w.Write($"lastVersion={lastVersion}\n");
 
+                var client = new HttpClient();
+                if (int.Parse(await client.GetStringAsync(githubManifestUrl)) > manifestVersion)
+                {
+                    githubButton.Visibility = Visibility.Visible;
+                }
             }
-            catch (IOException ex){
-                showError(ex.Message);
+            catch
+            {
+                //if we can't confirm there is new version, don't bother user with any errors.
             }
         }
 
+
+        public void showError(string message)
+        {
+            MessageBox.Show(message, "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
         private void initConfig()
         {
-            if (File.Exists(configFile))
+            config = new Config(this);
+        }
+
+        async void performAutomaticUpdateAndStart()
+        {
+            await checkForUpdates();
+            if (config.currentVersion != System.IO.Path.GetFileName(new Uri(downloadURL).AbsolutePath))
             {
-                try
-                {
-                    using StreamReader r = new StreamReader(configFile);
-                    string config = r.ReadToEnd();
-                    r.Close();
-
-                    var match = Regex.Match(config, "^gamePath=(.+)", RegexOptions.Multiline);
-                    if (match.Success)
-                    {
-                        gamePath = match.Groups[1].Value.Trim();
-                    }
-                    else
-                    {
-                        gamePath = defaultPath;
-                    }
-
-                    match = Regex.Match(config, "^lastVersion=(.+)", RegexOptions.Multiline);
-                    if (match.Success)
-                    {
-                        lastVersion = match.Groups[1].Value.Trim();
-                    }
-                    else
-                    {
-                        lastVersion = "unknown";
-                    }
-
-                    match = Regex.Match(config, "^storeURL=(.+)", RegexOptions.Multiline);
-                    if (match.Success)
-                    {
-                        store_url = match.Groups[1].Value.Trim();
-                    }
-
-                    match = Regex.Match(config, "^execName=(.+)", RegexOptions.Multiline);
-                    if (match.Success)
-                    {
-                        exec_name = match.Groups[1].Value.Trim();
-                    }
-
-                    if (lastVersion != "unknown" && lastVersion != "none")
-                    {
-                        generateExpectedExecutableLocation();
-                        if (expectedExecutableLocation != string.Empty && File.Exists(expectedExecutableLocation))
-                        {
-                            InstallInitialized = true;
-                        }
-                    }
-                    saveCurrentConfigFile();
-                }
-                catch (Exception ex)
-                {
-                    showError(ex.Message);
-                    gamePath = defaultPath;
-                    generateExpectedExecutableLocation();
-                    if (expectedExecutableLocation != string.Empty && File.Exists(expectedExecutableLocation))
-                    {
-                        InstallInitialized = true;
-                    }
-                    lastVersion = "unknown";
-                }
+                await installTargetVersion();
             }
-            else
-            {
-                gamePath = defaultPath;
-                lastVersion = "none";
-                generateExpectedExecutableLocation();
-                if (expectedExecutableLocation != string.Empty && File.Exists(expectedExecutableLocation))
-                {
-                    InstallInitialized = true;
-                    lastVersion = "unknown";
-                }
-                saveCurrentConfigFile();
-            }
-
+            startTheGame();
         }
 
         void setMainAction(mainButtonAction ac)
@@ -212,7 +146,7 @@ namespace MLGG_Launcher
             }
         }
 
-        private async void checkForUpdates()
+        private async Task checkForUpdates()
         {
             bool acquired = false;
             try
@@ -252,7 +186,7 @@ namespace MLGG_Launcher
                     // 3. Navigate and wait for initial load
                     var navTcs = new TaskCompletionSource<bool>();
                     webView.NavigationCompleted += (s, e) => navTcs.TrySetResult(e.IsSuccess);
-                    webView.Navigate(store_url);
+                    webView.Navigate(config.storeUrl);
 
                     bool success = await navTcs.Task;
                     if (!success)
@@ -266,7 +200,7 @@ namespace MLGG_Launcher
 
                     downloadURL = await WaitForElementTextAsync(webView, 10000);
 
-                    if(System.IO.Path.GetFileName(new Uri(downloadURL).AbsolutePath) != lastVersion)
+                    if(System.IO.Path.GetFileName(new Uri(downloadURL).AbsolutePath) != config.currentVersion)
                     {
                         setMainAction(mainButtonAction.update);
                     }
@@ -308,10 +242,11 @@ namespace MLGG_Launcher
             throw new TimeoutException($"Timed out waiting for download link to render.");
         }
 
-        private async void installTargetVersion()
+        private async Task installTargetVersion()
         {
+            checkIfGameIsRunningAndClose();
             setMainAction(mainButtonAction.downloading);
-            Directory.CreateDirectory(gamePath);
+            Directory.CreateDirectory(config.gamePath);
             string downloadLink = downloadURL;
             //rootGrid.RowDefinitions[2].Height = new GridLength(20);
             using var httpClient = new HttpClient();
@@ -364,23 +299,21 @@ namespace MLGG_Launcher
 
             fileDownloadStream.Close();
 
-            ZipFile.ExtractToDirectory(App.TMP_FILE_NAME, gamePath, overwriteFiles: true);
+            ZipFile.ExtractToDirectory(App.TMP_FILE_NAME, config.gamePath, overwriteFiles: true);
             File.Delete(App.TMP_FILE_NAME);
-            lastVersion = System.IO.Path.GetFileName(new Uri(downloadURL).AbsolutePath);
-            saveCurrentConfigFile();
+            config.currentVersion = System.IO.Path.GetFileName(new Uri(downloadURL).AbsolutePath);
             setMainAction(mainButtonAction.run);
             isDownloadInProgress.ReleaseMutex();
         }
 
         void startTheGame()
         {
-            generateExpectedExecutableLocation();
-            if(File.Exists(expectedExecutableLocation))
+            if(File.Exists(config.expectedExecutableLocation))
             {
                 ProcessStartInfo startInfo = new ProcessStartInfo
                 {
-                    FileName = expectedExecutableLocation,
-                    WorkingDirectory = System.IO.Path.GetDirectoryName(expectedExecutableLocation),
+                    FileName = config.expectedExecutableLocation,
+                    WorkingDirectory = System.IO.Path.GetDirectoryName(config.expectedExecutableLocation),
                     UseShellExecute = true
                 };
                 Process.Start(startInfo);
@@ -388,16 +321,8 @@ namespace MLGG_Launcher
             }
         }
 
-        void updateTheGame()
-        {
-            //todo: cleanup
-            updateTheGameTask();
-        }
-
-        //it's not a task anymore, I know
-        async void updateTheGameTask()
+        async void updateTheGame()
             {
-            //wait until update check finishes
             bool acquired;
             try
             {
@@ -416,34 +341,20 @@ namespace MLGG_Launcher
                 return;
             }
 
-            checkIfGameIsRunningAndClose();
-            var start = DateTime.Now;
-                while(downloadURL == String.Empty)
-                    {
-                        await Task.Delay(100);
-                        if(DateTime.Now >=  start + TimeSpan.FromSeconds(10))
-                        {
-                    showError("Failed to fetch update url");
-                    return;
-                        }
-                    }
-
-                //wait until update check is finished
-            try
+            if(downloadURL != String.Empty)
             {
-                isCheckInProgress.WaitOne(TimeSpan.FromSeconds(10));
+                //let it run in the background
+                //it will free the mutex once it's done
+                installTargetVersion();
             }
-            finally
+            else
             {
-                isCheckInProgress.ReleaseMutex();
+                isDownloadInProgress.ReleaseMutex();
             }
-
-
-            installTargetVersion();
             
-            }
+         }
 
-        private void MainButtonAction(object sender, RoutedEventArgs e)
+        private async void MainButtonAction(object sender, RoutedEventArgs e)
         {
             switch (currentMainAction)
             {
@@ -452,7 +363,7 @@ namespace MLGG_Launcher
                     startTheGame();
                     break;
                 case mainButtonAction.install:
-                    checkForUpdates();
+                    await checkForUpdates();
                     updateTheGame();
                     break;
                 case mainButtonAction.update:
@@ -464,62 +375,63 @@ namespace MLGG_Launcher
 
         }
 
-        private void PickGameFolder(object sender, RoutedEventArgs e)
+        private async void PickGameFolder(object sender, RoutedEventArgs e)
         {
+
+            string initDir = Environment.CurrentDirectory;
+
+            if(Directory.Exists(Config.defaultGamePath))
+            {
+                initDir = System.IO.Path.GetFullPath(Config.defaultGamePath);
+            }
+
+            if (Directory.Exists(config.gamePath))
+            {
+                initDir = System.IO.Path.GetFullPath(config.gamePath);
+            }
+
             var dialog = new OpenFolderDialog
             {
                 Title = "Select Muv Luv Girls Garden X game folder",
 
                 Multiselect = false,
 
-                InitialDirectory = Environment.CurrentDirectory
+                InitialDirectory = initDir
             };
 
             if (dialog.ShowDialog() == true)
             {
-                gamePath = dialog.FolderName;
-                Directory.CreateDirectory(gamePath);
-                generateExpectedExecutableLocation();
-                lastVersion = "unknown";
-                if(System.IO.Path.Exists(expectedExecutableLocation))
+                config.gamePath = dialog.FolderName;
+                Directory.CreateDirectory(config.gamePath);
+                config.currentVersion = "unknown";
+                if(System.IO.Path.Exists(config.expectedExecutableLocation))
                 {
+                    await checkForUpdates();
+
                     var res = MessageBox.Show("Found game files at specified location, do you want to download the newest version?", "Game Found", MessageBoxButton.YesNo, MessageBoxImage.Question);
-                    if (res == MessageBoxResult.Yes)
+                    if (res == MessageBoxResult.No)
                     {
-                        checkForUpdates();
+                        config.currentVersion = config.currentVersion = System.IO.Path.GetFileName(new Uri(downloadURL).AbsolutePath);
+                        setMainAction(mainButtonAction.run);
                     }
+                    //check updates should have marked the game as to-update already.
                 }
                 else
                 {
                     setMainAction(mainButtonAction.install);
                 }
 
-
-                saveCurrentConfigFile();
-                gamePathTB.Text = gamePath;
+                gamePathTB.Text = config.gamePath;
             }
-        }
-
-        private void generateExpectedExecutableLocation()
-        {
-            try
-            {
-                expectedExecutableLocation = System.IO.Path.GetFullPath(System.IO.Path.Combine(gamePath, exec_name));
-            }
-            catch
-            {
-                Console.WriteLine($"Failed to resolve game executable path. path: {gamePath}\n name: {exec_name}");
-            }
-
         }
 
         private bool checkIfGameIsRunningAndClose()
         {
-            var processes = new List<Process>(Process.GetProcessesByName(exec_name));
+            var processes = new List<Process>(Process.GetProcessesByName(config.execName));
             
             try
             {
-                processes = processes.Where(p => p.MainModule?.FileName == expectedExecutableLocation).ToList();
+                processes = processes.Where(p => p.MainModule?.FileName == config.expectedExecutableLocation).ToList();
             }
             catch (Exception ex)
             {
@@ -592,14 +504,13 @@ namespace MLGG_Launcher
 
         private void ResetGamePath(object sender, RoutedEventArgs e)
         {
-            gamePath = defaultPath;
-            saveCurrentConfigFile();
-            gamePathTB.Text = gamePath;
+            config.gamePath = Config.defaultGamePath;
+            gamePathTB.Text = config.gamePath;
         }
 
-        private void Redownload(object sender, RoutedEventArgs e)
+        private async void Redownload(object sender, RoutedEventArgs e)
         {
-            checkForUpdates();
+            await checkForUpdates();
             updateTheGame();
         }
 
@@ -636,6 +547,30 @@ namespace MLGG_Launcher
             }
 
             Clipboard.SetText(link);
+        }
+
+        private void CheckBox_Checked(object sender, RoutedEventArgs e)
+        {
+            config.autoBoot = true;
+        }
+
+        private void CheckBox_Unchecked(object sender, RoutedEventArgs e)
+        {
+            config.autoBoot = false;
+        }
+
+        private async void Window_ContentRendered(object sender, EventArgs e)
+        {
+            if (config.isGameInstalled)
+                if (config.autoBoot)
+                {
+                    performAutomaticUpdateAndStart();
+                }
+                else
+                {
+                    checkForUpdates();
+                }
+
         }
     }
 
