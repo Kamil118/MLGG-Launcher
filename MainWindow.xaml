@@ -1,11 +1,11 @@
-﻿<Window x:Class="MLGG_Launcher.MainWindow"
+<Window x:Class="MLGG_Launcher.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:local="clr-namespace:MLGG_Launcher"
         mc:Ignorable="d"
-        Title="Muv Luv Girls Garden Updater (Alpha Edition)" Height="540" Width="960" Closing="Window_Closing">
+        Title="Muv Luv Girls Garden Updater (Alpha Edition)" Height="540" Width="960" Closing="Window_Closing" ContentRendered="Window_ContentRendered">
 
 
     <Grid x:Name="rootGrid">
@@ -68,6 +68,10 @@
                 </Grid>
                 <Button Content="Redownload" HorizontalAlignment="Center" Style="{StaticResource RoundedButtonStyle}" Click="Redownload"/>
             </StackPanel>
+            <Grid>
+                <CheckBox x:Name="autoCheckbox" Content="AutoUpdate/AutoStart&#xD;&#xA;" HorizontalAlignment="Left" VerticalAlignment="Top" Checked="CheckBox_Checked" BorderBrush="#FF504B4B" Background="White" Foreground="White" Unchecked="CheckBox_Unchecked"/>
+                <Button x:Name="githubButton" Visibility="Hidden" Content="Update Launcher" Style="{StaticResource RoundedButtonStyle}" Margin="4,4,4,4" HorizontalAlignment="Right" VerticalAlignment="Top"/>
+            </Grid>
         </Grid>
         <ProgressBar x:Name="downloadProgress" Grid.Row="1" Grid.ColumnSpan="2" />
         <TextBox Grid.Row="2" Grid.ColumnSpan="2" Style="{StaticResource DarkTextBoxStyle}" Text="Launcher by Kamil118         This laucher is not associated with EROLABS, aNCHOR, MOEDOKI, or Shiravune in any way."  IsReadOnly="True"/>
