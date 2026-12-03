@@ -70,7 +70,7 @@
             </StackPanel>
             <Grid>
                 <CheckBox x:Name="autoCheckbox" Content="AutoUpdate/AutoStart&#xD;&#xA;" HorizontalAlignment="Left" VerticalAlignment="Top" Checked="CheckBox_Checked" BorderBrush="#FF504B4B" Background="White" Foreground="White" Unchecked="CheckBox_Unchecked"/>
-                <Button x:Name="githubButton" Visibility="Hidden" Content="Update Launcher" Style="{StaticResource RoundedButtonStyle}" Margin="4,4,4,4" HorizontalAlignment="Right" VerticalAlignment="Top"/>
+                <Button x:Name="githubButton" Visibility="Hidden" Content="Update Launcher" Style="{StaticResource RoundedButtonStyle}" Margin="4,4,4,4" HorizontalAlignment="Right" VerticalAlignment="Top" Click="githubButton_Click"/>
             </Grid>
         </Grid>
         <ProgressBar x:Name="downloadProgress" Grid.Row="1" Grid.ColumnSpan="2" />
