@@ -27,6 +27,7 @@ using System.Windows.Shapes;
 using static System.Net.WebRequestMethods;
 
 using File = System.IO.File;
+using Path = System.IO.Path;
 
 namespace MLGG_Launcher
 {
@@ -36,7 +37,9 @@ namespace MLGG_Launcher
     public partial class MainWindow : Window
     {
         readonly string githubManifestUrl = "https://raw.githubusercontent.com/Kamil118/MLGG-Launcher/refs/heads/main/versionmanifest";
-        readonly int manifestVersion = 1;
+        readonly int manifestVersion = 3; //we skipping v2 because first version was v0, so we go 0->1->3
+
+        public bool deleteOldLauncherAfterClose = false;
 
         Config config;
 
@@ -298,6 +301,8 @@ namespace MLGG_Launcher
 
             fileDownloadStream.Close();
 
+            MainActionButton.Dispatcher.Invoke(() => MainActionButton.Content = "Unpacking...");
+
             ZipFile.ExtractToDirectory(App.TMP_FILE_NAME, config.gamePath, overwriteFiles: true);
             File.Delete(App.TMP_FILE_NAME);
             config.currentVersion = System.IO.Path.GetFileName(new Uri(downloadURL).AbsolutePath);
@@ -305,19 +310,58 @@ namespace MLGG_Launcher
             isDownloadInProgress.ReleaseMutex();
         }
 
-        void startTheGame()
+        async void startTheGame()
         {
             if(File.Exists(config.expectedExecutableLocation))
             {
-                ProcessStartInfo startInfo = new ProcessStartInfo
+                for (int i = 0; i < 10; i++)
                 {
-                    FileName = config.expectedExecutableLocation,
-                    WorkingDirectory = System.IO.Path.GetDirectoryName(config.expectedExecutableLocation),
-                    UseShellExecute = true
-                };
-                Process.Start(startInfo);
-                Application.Current.Shutdown();
+                    //this is jank. Sometimes opens the game twice
+
+                    //close launcher after the game starts
+                    var processes = new List<Process>(Process.GetProcessesByName(Path.GetFileNameWithoutExtension(config.execName)));
+                    try
+                    {
+                        processes = processes.Where(p => p.MainModule?.FileName == config.expectedExecutableLocation).ToList();
+                    }
+                    catch (Exception ex)
+                    {
+                        //idk, try again
+                    }
+
+                    if (processes.Count != 0)
+                    {
+                        Application.Current.Shutdown();
+                    }
+
+                    ProcessStartInfo startInfo = new ProcessStartInfo
+                    {
+                        FileName = config.expectedExecutableLocation,
+                        WorkingDirectory = System.IO.Path.GetDirectoryName(config.expectedExecutableLocation),
+                        UseShellExecute = true
+                    };
+                    Process.Start(startInfo);
+
+                    await Task.Delay(500);
+                    //check again after 500ms before trying to start the game again
+                    processes = [.. Process.GetProcessesByName(Path.GetFileNameWithoutExtension(config.execName))];
+                    try
+                    {
+                        processes = processes.Where(p => p.MainModule?.FileName == config.expectedExecutableLocation).ToList();
+                    }
+                    catch (Exception ex)
+                    {
+                        //idk, try again
+                    }
+
+                    if (processes.Count != 0)
+                    {
+                        Application.Current.Shutdown();
+                    }
+                    await Task.Delay(2000);
+                }
             }
+            showError("Failed to start the game");
         }
 
         async void updateTheGame()
@@ -426,8 +470,8 @@ namespace MLGG_Launcher
 
         private bool checkIfGameIsRunningAndClose()
         {
-            var processes = new List<Process>(Process.GetProcessesByName(config.execName));
-            
+            var processes = new List<Process>(Process.GetProcessesByName(Path.GetFileNameWithoutExtension(config.execName)));
+
             try
             {
                 processes = processes.Where(p => p.MainModule?.FileName == config.expectedExecutableLocation).ToList();
@@ -520,6 +564,25 @@ namespace MLGG_Launcher
             {
                 fileDownloadStream.Close();
             }
+            if(deleteOldLauncherAfterClose)
+            {
+                if (Environment.ProcessPath != null) //we shouldn't get here if it is null in the first place, but still
+                {
+                    if (File.Exists(Environment.ProcessPath) && File.Exists(Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_old.exe"))
+                    {
+
+                        Process.Start(new ProcessStartInfo
+                        {
+                            FileName = "cmd.exe",
+                            Arguments = $"/C ping 127.0.0.1 -n 3 > nul & del /f /q \"{Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_old.exe"}\"",
+                            WindowStyle = ProcessWindowStyle.Hidden,
+                            CreateNoWindow = true,
+                            UseShellExecute = false
+                        });
+                    }
+                }
+
+            }
         }
 
         private async void CopyReferal(object sender, RoutedEventArgs e)
@@ -561,6 +624,7 @@ namespace MLGG_Launcher
         private async void Window_ContentRendered(object sender, EventArgs e)
         {
             checkForLauncherUpdates();
+            checkForDeveloperNoticiaton();
             if (config.isGameInstalled)
                 if (config.autoBoot)
                 {
@@ -573,13 +637,83 @@ namespace MLGG_Launcher
 
         }
 
-        private void githubButton_Click(object sender, RoutedEventArgs e)
+        private async void githubButton_Click(object sender, RoutedEventArgs e)
         {
-            Process.Start(new ProcessStartInfo
+            githubButton.IsEnabled = false;
+            try {
+                if(Environment.ProcessPath == null)
+                {
+                    //we can't auto update if we don't know what we even are
+                    throw new Exception();
+                }
+                var execSize = (float)(new FileInfo(Environment.ProcessPath).Length) / 1024f / 1024f;
+
+                var link = String.Empty;
+                if( execSize < 30f) //standalone verison should be 67mb, minimized should be 4mb. Big gap so let's put cutoff in the middle
+                {
+                    //framework-free version
+                    link = "https://github.com/Kamil118/MLGG-Launcher/releases/latest/download/MLGG.Launcher_dotnet10.exe";
+                }
+                else
+                {
+                    //standalone version
+                    link = "https://github.com/Kamil118/MLGG-Launcher/releases/latest/download/MLGG.Launcher.exe";
+                }
+
+                githubButton.Content = "Updating...";
+
+                var client = new HttpClient();
+                var newLauncherData = client.GetByteArrayAsync(link);
+                var newLauncher = File.Create(Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_new.exe");
+                var writeExecTask = newLauncher.WriteAsync(await newLauncherData);
+                newLauncher.Close();
+
+                File.Move(Environment.ProcessPath, Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_old.exe");
+                await writeExecTask;
+                File.Move(Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_new.exe", Environment.ProcessPath);
+                deleteOldLauncherAfterClose = true;
+
+                githubButton.Content = "Restart Launcher to update it";
+                //the button stays disabled
+
+            }
+            catch {
+                //open github if update process fails
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "https://github.com/Kamil118/MLGG-Launcher/releases/latest",
+                    UseShellExecute = true
+                });
+                githubButton.Content = "Update failed, open Github";
+                githubButton.IsEnabled = true;
+            }
+            
+        }
+
+        private async void checkForDeveloperNoticiaton()
+        {
+            try
             {
-                FileName = "https://github.com/Kamil118/MLGG-Launcher/releases/latest",
-                UseShellExecute = true
-            });
+                using var client = new HttpClient
+                {
+                    Timeout = TimeSpan.FromSeconds(5)
+                };
+                var notification = client.GetStringAsync("https://foxgirls.date/mlgg_notice").GetAwaiter().GetResult();
+                if (notification != null && notification != "noNews")
+                {
+                    notificationBlock.Children.OfType<TextBox>().First().Text = notification;
+                    notificationBlock.Visibility = Visibility.Visible;
+                }
+            }
+            catch
+            {
+                //if something fails here, let the app continue without annoying users
+            }
+        }
+
+        private void HideNotificationButton(object sender, RoutedEventArgs e)
+        {
+            notificationBlock.Visibility = Visibility.Collapsed;
         }
     }
 }
