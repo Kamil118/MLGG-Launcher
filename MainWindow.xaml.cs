@@ -37,7 +37,7 @@ namespace MLGG_Launcher
     public partial class MainWindow : Window
     {
         readonly string githubManifestUrl = "https://raw.githubusercontent.com/Kamil118/MLGG-Launcher/refs/heads/main/versionmanifest";
-        readonly int manifestVersion = 4; //we skipping v2 because first version was v0, so we go 0->1->3
+        readonly int manifestVersion = 5; //we skipping v2 because first version was v0, so we go 0->1->3
 
         public bool deleteOldLauncherAfterClose = false;
 
@@ -568,7 +568,7 @@ namespace MLGG_Launcher
             {
                 fileDownloadStream.Close();
             }
-            if(deleteOldLauncherAfterClose)
+            if (deleteOldLauncherAfterClose)
             {
                 if (Environment.ProcessPath != null) //we shouldn't get here if it is null in the first place, but still
                 {
@@ -585,7 +585,31 @@ namespace MLGG_Launcher
                         });
                     }
                 }
-
+            }
+            else
+            {
+                //fix possible stale update files
+                if (Environment.ProcessPath != null)
+                { 
+                    if (File.Exists(Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_old.exe") && !File.Exists(Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_old.exe"))
+                    {
+                        try
+                        {
+                            //restore old executable if new one wasn't placed in the right place
+                            File.Move(Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_old.exe", Environment.ProcessPath);
+                        }
+                        catch { }
+                    }
+                    if (File.Exists(Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_new.exe"))
+                    {
+                        try
+                        {
+                            //delete new executable if it hasn't been already
+                            File.Delete(Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_new.exe");
+                        }
+                        catch { }
+                    }
+                }
             }
         }
 
@@ -666,13 +690,30 @@ namespace MLGG_Launcher
 
                 githubButton.Content = "Updating...";
 
+                //cleanup possible leftover files
+                if (File.Exists(Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_old.exe"))
+                {
+                    try
+                    {
+                        File.Delete(Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_old.exe");
+                    }
+                    catch { }
+                }
+                if (File.Exists(Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_new.exe"))
+                {
+                    try
+                    {
+                        File.Delete(Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_new.exe");
+                    }
+                    catch { }
+                }
+
                 var client = new HttpClient();
                 var newLauncherData = client.GetByteArrayAsync(link);
-                var newLauncher = File.Create(Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_new.exe");
+                using var newLauncher = File.Create(Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_new.exe");
+                File.Move(Environment.ProcessPath, Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_old.exe");
                 await newLauncher.WriteAsync(await newLauncherData);
                 newLauncher.Close();
-
-                File.Move(Environment.ProcessPath, Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_old.exe");
                
                 File.Move(Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_new.exe", Environment.ProcessPath);
                 deleteOldLauncherAfterClose = true;
@@ -690,6 +731,26 @@ namespace MLGG_Launcher
                 });
                 githubButton.Content = "Update failed, open Github";
                 githubButton.IsEnabled = true;
+                if (Environment.ProcessPath != null)
+                {
+                    if (File.Exists(Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_old.exe"))
+                    {
+                        try
+                        {
+                            //restore previously moved executable
+                            File.Move(Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_old.exe", Environment.ProcessPath);
+                        }
+                        catch { }
+                    }
+                    if (File.Exists(Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_new.exe"))
+                    {
+                        try
+                        {
+                            File.Delete(Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_new.exe");
+                        }
+                        catch { }
+                    }
+                }
             }
             
         }

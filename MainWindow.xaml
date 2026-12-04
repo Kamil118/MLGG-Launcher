@@ -5,7 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:local="clr-namespace:MLGG_Launcher"
         mc:Ignorable="d"
-        Title="Muv Luv Girls Garden Updater (Alpha Edition v4)" Height="540" Width="960" Closing="Window_Closing" ContentRendered="Window_ContentRendered">
+        Title="Muv Luv Girls Garden Updater (Alpha Edition v5)" Height="540" Width="960" Closing="Window_Closing" ContentRendered="Window_ContentRendered">
 
 
     <Grid x:Name="rootGrid">
