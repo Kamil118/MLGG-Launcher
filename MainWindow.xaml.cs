@@ -37,7 +37,7 @@ namespace MLGG_Launcher
     public partial class MainWindow : Window
     {
         readonly string githubManifestUrl = "https://raw.githubusercontent.com/Kamil118/MLGG-Launcher/refs/heads/main/versionmanifest";
-        readonly int manifestVersion = 3; //we skipping v2 because first version was v0, so we go 0->1->3
+        readonly int manifestVersion = 4; //we skipping v2 because first version was v0, so we go 0->1->3
 
         public bool deleteOldLauncherAfterClose = false;
 
@@ -246,13 +246,17 @@ namespace MLGG_Launcher
 
         private async Task installTargetVersion()
         {
-            checkIfGameIsRunningAndClose();
+            if (!checkIfGameIsRunningAndClose())
+            {
+                setMainAction(mainButtonAction.update);
+                isDownloadInProgress.ReleaseMutex();
+                return;
+            }
             setMainAction(mainButtonAction.downloading);
             Directory.CreateDirectory(config.gamePath);
             string downloadLink = downloadURL;
             //rootGrid.RowDefinitions[2].Height = new GridLength(20);
             using var httpClient = new HttpClient();
-            using Stream cs = await httpClient.GetStreamAsync(downloadLink);
 
             using HttpResponseMessage response = await httpClient.GetAsync(
                 downloadLink,
@@ -324,7 +328,7 @@ namespace MLGG_Launcher
                     {
                         processes = processes.Where(p => p.MainModule?.FileName == config.expectedExecutableLocation).ToList();
                     }
-                    catch (Exception ex)
+                    catch
                     {
                         //idk, try again
                     }
@@ -349,7 +353,7 @@ namespace MLGG_Launcher
                     {
                         processes = processes.Where(p => p.MainModule?.FileName == config.expectedExecutableLocation).ToList();
                     }
-                    catch (Exception ex)
+                    catch
                     {
                         //idk, try again
                     }
@@ -524,8 +528,8 @@ namespace MLGG_Launcher
                 {
                     Timeout = TimeSpan.FromSeconds(5)
                 };
-                link = client.GetStringAsync("https://foxgirls.date/mlgg_referal").GetAwaiter().GetResult();
-                if (new Uri(link).Scheme != Uri.UriSchemeHttps || new Uri(link).Scheme != Uri.UriSchemeHttp)
+                link = await client.GetStringAsync("https://foxgirls.date/mlgg_referal");
+                if (new Uri(link).Scheme != Uri.UriSchemeHttps && new Uri(link).Scheme != Uri.UriSchemeHttp)
                 {
                     //It doesn't appear to be a link, don't run it
                     link = "https://www.ero-labs.com/en/game/muv-luv-girls-garden-x";
@@ -595,7 +599,7 @@ namespace MLGG_Launcher
                     Timeout = TimeSpan.FromSeconds(5)
                 };
                 link = client.GetStringAsync("https://foxgirls.date/mlgg_referal").GetAwaiter().GetResult();
-                if (new Uri(link).Scheme != Uri.UriSchemeHttps || new Uri(link).Scheme != Uri.UriSchemeHttp)
+                if ((new Uri(link).Scheme != Uri.UriSchemeHttps) && (new Uri(link).Scheme != Uri.UriSchemeHttp))
                 {
                     //It doesn't appear to be a link, don't run it
                     link = "https://www.ero-labs.com/en/game/muv-luv-girls-garden-x";
@@ -665,11 +669,11 @@ namespace MLGG_Launcher
                 var client = new HttpClient();
                 var newLauncherData = client.GetByteArrayAsync(link);
                 var newLauncher = File.Create(Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_new.exe");
-                var writeExecTask = newLauncher.WriteAsync(await newLauncherData);
+                await newLauncher.WriteAsync(await newLauncherData);
                 newLauncher.Close();
 
                 File.Move(Environment.ProcessPath, Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_old.exe");
-                await writeExecTask;
+               
                 File.Move(Path.GetFileNameWithoutExtension(Environment.ProcessPath) + "_new.exe", Environment.ProcessPath);
                 deleteOldLauncherAfterClose = true;
 
@@ -698,7 +702,7 @@ namespace MLGG_Launcher
                 {
                     Timeout = TimeSpan.FromSeconds(5)
                 };
-                var notification = client.GetStringAsync("https://foxgirls.date/mlgg_notice").GetAwaiter().GetResult();
+                var notification = await client.GetStringAsync("https://foxgirls.date/mlgg_notice");
                 if (notification != null && notification != "noNews")
                 {
                     notificationBlock.Children.OfType<TextBox>().First().Text = notification;
