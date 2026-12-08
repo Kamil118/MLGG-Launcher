@@ -102,7 +102,7 @@ namespace MLGG_Launcher
                 }
 
             }
-            catch (IOException ex)
+            catch (Exception ex)
             {
                 parent.showError(ex.Message);
             }
