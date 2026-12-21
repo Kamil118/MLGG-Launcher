@@ -12,13 +12,18 @@ namespace MLGG_Launcher
         private bool _initialized = false;
 
         public static readonly string defaultGamePath = "./game";
+        
         public static readonly string configFile = "./mlggconfig.conf";
 
         public static readonly string defaultVersionName = "Unknown";
 
         public static readonly string defaultStoreURL = "https://www.ero-labs.com/en/game/muv-luv-girls-garden-x";
 
+        public static readonly string defaultStoreApiEndpoint = "https://www.ero-labs.com/api/getSingleHGame?id=283";
+
         public static readonly string defaultExecutableName = "muv_luv_girlsgardenx_cl.exe";
+
+        public static readonly int defaultAutoWaittime = 5000;
 
         MainWindow parent;
         public string gamePath
@@ -74,6 +79,25 @@ namespace MLGG_Launcher
             }
         } = defaultExecutableName;
 
+        public string storeApiEndpoint
+        {
+            get;
+            set
+            {
+                field = value;
+                saveCurrentConfig();
+            }
+        } = defaultStoreApiEndpoint;
+
+        public int autoBootWaitTime
+        {
+            get;
+            set
+            {
+                field = value;
+                saveCurrentConfig();
+            }
+        } = defaultAutoWaittime;
 
         public void saveCurrentConfig()
         {
@@ -88,6 +112,7 @@ namespace MLGG_Launcher
                 using TextWriter w = new StreamWriter(configFile);
                 w.Write($"gamePath={gamePath}\n");
                 w.Write($"lastVersion={currentVersion}\n"); //yeahh, I know. let's not break old config names
+                w.Write($"autoBootWaitTime={autoBootWaitTime}\n");
                 if(autoBoot == true)
                 {
                     w.Write($"auto=true\n");
@@ -99,6 +124,10 @@ namespace MLGG_Launcher
                 if(execName != defaultExecutableName)
                 {
                     w.Write($"execName={execName}\n");
+                }
+                if (storeApiEndpoint != defaultStoreApiEndpoint)
+                {
+                    w.Write($"storeApiEndpoint={storeApiEndpoint}\n");
                 }
 
             }
@@ -138,6 +167,16 @@ namespace MLGG_Launcher
                         currentVersion = match.Groups[1].Value.Trim();
                     }
 
+                    match = Regex.Match(config, "^autoBootWaitTime=(.+)", RegexOptions.Multiline);
+                    if (match.Success)
+                    {
+                        int result;
+                        if(int.TryParse(match.Groups[1].Value.Trim(), out result))
+                        {
+                            autoBootWaitTime = result;
+                        }
+                    }
+
                     match = Regex.Match(config, "^storeURL=(.+)", RegexOptions.Multiline);
                     if (match.Success)
                     {
@@ -157,6 +196,12 @@ namespace MLGG_Launcher
                         {
                             autoBoot = true;
                         }
+                    }
+
+                    match = Regex.Match(config, "^storeApiEndpoint=(.+)", RegexOptions.Multiline);
+                    if (match.Success)
+                    {
+                        storeApiEndpoint = match.Groups[1].Value.Trim();
                     }
 
 

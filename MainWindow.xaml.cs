@@ -1,30 +1,13 @@
-﻿using Microsoft.Web.WebView2.Core;
-using Microsoft.Win32;
-using System.Collections.ObjectModel;
+﻿using Microsoft.Win32;
 using System.Diagnostics;
-using System.Diagnostics.Eventing.Reader;
-using System.DirectoryServices.ActiveDirectory;
 using System.IO;
 using System.IO.Compression;
-using System.Linq.Expressions;
 using System.Net.Http;
-using System.Runtime.CompilerServices;
-using System.Security.Policy;
-using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
-using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Media.TextFormatting;
-using System.Windows.Navigation;
-using System.Windows.Shapes;
-using static System.Net.WebRequestMethods;
 
 using File = System.IO.File;
 using Path = System.IO.Path;
@@ -37,7 +20,7 @@ namespace MLGG_Launcher
     public partial class MainWindow : Window
     {
         readonly string githubManifestUrl = "https://raw.githubusercontent.com/Kamil118/MLGG-Launcher/refs/heads/main/versionmanifest";
-        readonly int manifestVersion = 6;
+        readonly int manifestVersion = 7;
 
         public bool deleteOldLauncherAfterClose = false;
 
@@ -46,6 +29,8 @@ namespace MLGG_Launcher
         Config config;
 
         FileStream? fileDownloadStream;
+
+        bool cancelKeyWasPressed = false;
 
         static readonly Dictionary<mainButtonAction, string> mainButtonLabel = new()
         {
@@ -59,8 +44,9 @@ namespace MLGG_Launcher
 
         private volatile string downloadURL = string.Empty;
 
-        System.Threading.Mutex isCheckInProgress = new Mutex();
-        System.Threading.Mutex isDownloadInProgress = new Mutex();
+
+        System.Threading.SemaphoreSlim isCheckInProgress = new SemaphoreSlim(1);
+        System.Threading.SemaphoreSlim isDownloadInProgress = new SemaphoreSlim(1);
 
         bool downloadCancelToken = false;
 
@@ -129,14 +115,52 @@ namespace MLGG_Launcher
             config = new Config(this);
         }
 
+        bool isAutoBootCanceled() => (!config.autoBoot) || cancelKeyWasPressed;
+
         async void performAutomaticUpdateAndStart()
         {
-            await checkForUpdates();
-            if (config.currentVersion != System.IO.Path.GetFileName(new Uri(downloadURL).AbsolutePath))
+            var start = DateTime.Now;
+            if (!isAutoBootCanceled())
             {
-                await installTargetVersion();
+                await checkForUpdates();
             }
-            startTheGame();
+            else
+            {
+                return;
+            }
+
+            if (!isAutoBootCanceled())
+            {
+                if (config.currentVersion != System.IO.Path.GetFileName(new Uri(downloadURL).AbsolutePath))
+                {
+                await updateTheGame();
+                }
+            }
+            else
+            {
+                return;
+            }
+
+            //if the update process took less than minimum time, wait until it elapses
+            if (!isAutoBootCanceled())
+            {
+                var remainingTime = TimeSpan.FromMilliseconds(config.autoBootWaitTime) - (DateTime.Now - start);
+                if (remainingTime > TimeSpan.Zero)
+                {
+                    currentMainAction = mainButtonAction.run;
+                    MainActionButton.Content = "Game will start soon...";
+                    await Task.Delay(remainingTime);
+                }
+            }
+            else
+            { 
+                return; 
+            }    
+
+            if (!isAutoBootCanceled())
+            {
+                startTheGame();
+            }
         }
 
         void setMainAction(mainButtonAction ac)
@@ -155,171 +179,55 @@ namespace MLGG_Launcher
 
         private async Task checkForUpdates()
         {
-            bool acquired = false;
-            try
-            {
-                // Try to acquire immediately without blocking (timeout = 0)
-                acquired = isCheckInProgress.WaitOne(TimeSpan.Zero);
-            }
-            catch (AbandonedMutexException)
-            {
-                // Another thread/process crashed while holding the mutex.
-                // The current thread now owns it.
-                acquired = true;
-            }
+
+            // Try to acquire immediately without blocking (timeout = 0)
+            bool acquired = isCheckInProgress.Wait(TimeSpan.Zero);
 
             if (!acquired)
             {
+                //do not start another update check when one is running already
                 return;
             }
 
-
+            setMainAction(mainButtonAction.checking);
             try
             {
-                setMainAction(mainButtonAction.checking);
-
-                var env = await CoreWebView2Environment.CreateAsync(null, System.IO.Path.Combine(System.IO.Path.GetTempPath(), "MLGG_Launcher_WebView2"));
-
-                // 2. Attach the controller to your main WPF window's handle, but keep it invisible
-                IntPtr hwnd = new WindowInteropHelper(Application.Current.MainWindow).Handle;
-                var controller = await env.CreateCoreWebView2ControllerAsync(hwnd);
-                controller.IsVisible = true;
-
-                try
-                {
-                    var webView = controller.CoreWebView2;
-                    webView.Settings.UserAgent += $"MLGG-Launcher/v{manifestVersion}";
-                    webView.IsMuted = true;
-
-                    // 3. Navigate and wait for initial load
-                    var navTcs = new TaskCompletionSource<bool>();
-                    webView.NavigationCompleted += (s, e) => navTcs.TrySetResult(e.IsSuccess);
-                    webView.Navigate(config.storeUrl);
-
-                    bool success = await navTcs.Task;
-                    if (!success)
+                var storaData = await client.GetStringAsync(config.storeApiEndpoint);
+                var rootNode = System.Text.Json.Nodes.JsonNode.Parse(storaData);
+                var url = rootNode!["data"]![0]!["windows_url"]!.ToString();
+                if(url.EndsWith(".zip"))
                     {
-                        showError("Couldn't load store page in the background. Restart the launcher to try again.");
-                        setMainAction(mainButtonAction.run);
-
-                        isCheckInProgress.ReleaseMutex();
-                        return;
+                        downloadURL = url;
+                        if (System.IO.Path.GetFileName(new Uri(downloadURL).AbsolutePath) != config.currentVersion)
+                        {
+                            setMainAction(mainButtonAction.update);
+                        }
+                        else
+                        {
+                            setMainAction(mainButtonAction.run);
+                        }
                     }
-
-                    downloadURL = await WaitForElementTextAsync(webView, 10000);
-
-                    if(System.IO.Path.GetFileName(new Uri(downloadURL).AbsolutePath) != config.currentVersion)
-                    {
-                        setMainAction(mainButtonAction.update);
-                    }
-                    else
-                    {
-                        setMainAction(mainButtonAction.run);
-                    }
-                    isCheckInProgress.ReleaseMutex();
-                    return;
-                }
-                finally
-                {
-                    controller.Close();
-                }
-            }catch (Exception ex)
-            {
-                showError("Checking for updates failed/\n. Restart the launcher to try again.\n" + ex.Message);
-                setMainAction(mainButtonAction.run);
-            }
-            isCheckInProgress.ReleaseMutex();
-        }
-
-        private async Task<string> WaitForElementTextAsync(CoreWebView2 webView, int timeoutMs)
-        {
-            var start = DateTime.UtcNow;
-            string script = "document.querySelector('a[href*=\".zip\" i]')?.href || ''";
-
-            while ((DateTime.UtcNow - start).TotalMilliseconds < timeoutMs)
-            {
-                string jsn= await webView.ExecuteScriptAsync(script);
-                var text = JsonSerializer.Deserialize<string>(jsn);
-
-                if (!string.IsNullOrWhiteSpace(text))
-                    return text.Trim();
-
-                await Task.Delay(250);
-            }
-
-            throw new TimeoutException($"Timed out waiting for download link to render.");
-        }
-
-        private async Task installTargetVersion()
-        {
-            if (!checkIfGameIsRunningAndClose())
-            {
-                setMainAction(mainButtonAction.update);
-                isDownloadInProgress.ReleaseMutex();
-                return;
-            }
-            setMainAction(mainButtonAction.downloading);
-            Directory.CreateDirectory(config.gamePath);
-            string downloadLink = downloadURL;
-
-            using HttpResponseMessage response = await client.GetAsync(
-                downloadLink,
-                HttpCompletionOption.ResponseHeadersRead);
-
-            response.EnsureSuccessStatusCode();
-
-            long? totalBytes = response.Content.Headers.ContentLength;
-
-            using Stream contentStream = await response.Content.ReadAsStreamAsync();
-            if(fileDownloadStream != null)
-            {
-                fileDownloadStream.Close();
-            }
-            fileDownloadStream = new FileStream(
-                App.TMP_FILE_NAME,
-                FileMode.Create,
-                FileAccess.Write,
-                FileShare.None,
-                bufferSize: 81920,
-                useAsync: true);
-
-            var buffer = new byte[81920];
-            long totalBytesRead = 0;
-            int bytesRead;
-
-            while ((bytesRead = await contentStream.ReadAsync(buffer)) > 0)
-            {
-                
-                if(downloadCancelToken == true)
-                { return; }
-                await fileDownloadStream.WriteAsync(buffer.AsMemory(0, bytesRead));
-                totalBytesRead += bytesRead;
-
-                if (totalBytes.HasValue && totalBytes.Value > 0)
-                {
-                    double percentage = (double)totalBytesRead / totalBytes.Value * 100;
-                    downloadProgress.Dispatcher.Invoke(() => downloadProgress.Value = percentage);
-                }
                 else
                 {
-                    // Server didn't provide Content-Length (e.g., chunked transfer encoding)
-                    downloadProgress.Dispatcher.Invoke(() => downloadProgress.Value = 0);
+                    throw new Exception("Obtained url isn't a .zip");
                 }
             }
+            catch (Exception e) {
 
-            fileDownloadStream.Close();
-
-            MainActionButton.Dispatcher.Invoke(() => MainActionButton.Content = "Unpacking...");
-
-            ZipFile.ExtractToDirectory(App.TMP_FILE_NAME, config.gamePath, overwriteFiles: true);
-            File.Delete(App.TMP_FILE_NAME);
-            config.currentVersion = System.IO.Path.GetFileName(new Uri(downloadURL).AbsolutePath);
-            setMainAction(mainButtonAction.run);
+                showError("Checking for updates failed/\n. Restart the launcher to try again.\n" + e.Message);
+                setMainAction(mainButtonAction.run);
+            }
+            finally
+            {
+                isCheckInProgress.Release();
+            }
         }
 
         async void startTheGame()
         {
-            if(File.Exists(config.expectedExecutableLocation))
+            //stop autoboot just in case
+            cancelKeyWasPressed = true;
+            if (File.Exists(config.expectedExecutableLocation))
             {
                 for (int i = 0; i < 10; i++)
                 {
@@ -372,33 +280,90 @@ namespace MLGG_Launcher
             showError("Failed to start the game");
         }
 
-        async void updateTheGame()
+        async Task updateTheGame()
             {
-            bool acquired;
-            try
-            {
-                // Try to acquire immediately without blocking (timeout = 0)
-                acquired = isDownloadInProgress.WaitOne(TimeSpan.Zero);
-            }
-            catch (AbandonedMutexException)
-            {
-                // Another thread/process crashed while holding the mutex.
-                // The current thread now owns it.
-                acquired = true;
-            }
+            // Try to acquire immediately without blocking (timeout = 0)
+            var acquired = isDownloadInProgress.Wait(TimeSpan.Zero);
 
             if (!acquired)
             {
+                //if another update taks is running, don't start a new one;
                 return;
             }
 
             if(downloadURL != String.Empty)
             {
-                //let it run in the background
-                //it will free the mutex once it's done
-                await installTargetVersion();
+                try
+                {
+                    if (!checkIfGameIsRunningAndClose())
+                    {
+                        setMainAction(mainButtonAction.update);
+                        return;
+                    }
+                    setMainAction(mainButtonAction.downloading);
+                    Directory.CreateDirectory(config.gamePath);
+                    string downloadLink = downloadURL;
+
+                    using HttpResponseMessage response = await client.GetAsync(
+                        downloadLink,
+                        HttpCompletionOption.ResponseHeadersRead);
+
+                    response.EnsureSuccessStatusCode();
+
+                    long? totalBytes = response.Content.Headers.ContentLength;
+
+                    using Stream contentStream = await response.Content.ReadAsStreamAsync();
+                    if (fileDownloadStream != null)
+                    {
+                        fileDownloadStream.Close();
+                    }
+                    fileDownloadStream = new FileStream(
+                        App.TMP_FILE_NAME,
+                        FileMode.Create,
+                        FileAccess.Write,
+                        FileShare.None,
+                        bufferSize: 81920,
+                        useAsync: true);
+
+                    var buffer = new byte[81920];
+                    long totalBytesRead = 0;
+                    int bytesRead;
+
+                    while ((bytesRead = await contentStream.ReadAsync(buffer)) > 0)
+                    {
+
+                        if (downloadCancelToken == true)
+                        { return; }
+                        await fileDownloadStream.WriteAsync(buffer.AsMemory(0, bytesRead));
+                        totalBytesRead += bytesRead;
+
+                        if (totalBytes.HasValue && totalBytes.Value > 0)
+                        {
+                            double percentage = (double)totalBytesRead / totalBytes.Value * 100;
+                            downloadProgress.Dispatcher.Invoke(() => downloadProgress.Value = percentage);
+                        }
+                        else
+                        {
+                            // Server didn't provide Content-Length (e.g., chunked transfer encoding)
+                            downloadProgress.Dispatcher.Invoke(() => downloadProgress.Value = 0);
+                        }
+                    }
+
+                    fileDownloadStream.Close();
+
+                    MainActionButton.Dispatcher.Invoke(() => MainActionButton.Content = "Unpacking...");
+
+                    ZipFile.ExtractToDirectory(App.TMP_FILE_NAME, config.gamePath, overwriteFiles: true);
+                    File.Delete(App.TMP_FILE_NAME);
+                    config.currentVersion = System.IO.Path.GetFileName(new Uri(downloadURL).AbsolutePath);
+                    setMainAction(mainButtonAction.run);
+                }
+                catch (Exception ex)
+                {
+                    showError("Update process failed\n" + ex.Message);
+                }
             }
-            isDownloadInProgress.ReleaseMutex();
+            isDownloadInProgress.Release();
             
          }
 
@@ -412,10 +377,10 @@ namespace MLGG_Launcher
                     break;
                 case mainButtonAction.install:
                     await checkForUpdates();
-                    updateTheGame();
+                    await updateTheGame();
                     break;
                 case mainButtonAction.update:
-                    updateTheGame();
+                    await updateTheGame();
                     break;
                 case mainButtonAction.downloading:
                     break;
@@ -555,7 +520,7 @@ namespace MLGG_Launcher
         private async void Redownload(object sender, RoutedEventArgs e)
         {
             await checkForUpdates();
-            updateTheGame();
+            await updateTheGame();
         }
 
         private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
@@ -640,6 +605,13 @@ namespace MLGG_Launcher
         private void CheckBox_Unchecked(object sender, RoutedEventArgs e)
         {
             config.autoBoot = false;
+            cancelKeyWasPressed = true;
+
+            //reset custom button messages
+            if (currentMainAction == mainButtonAction.run)
+            {
+                setMainAction(mainButtonAction.run);
+            }
         }
 
         private async void Window_ContentRendered(object sender, EventArgs e)
@@ -653,7 +625,7 @@ namespace MLGG_Launcher
                 }
                 else
                 {
-                    checkForUpdates();
+                    await checkForUpdates();
                 }
 
         }
@@ -673,12 +645,20 @@ namespace MLGG_Launcher
                 if( execSize < 30f) //standalone verison should be 67mb, minimized should be 4mb. Big gap so let's put cutoff in the middle
                 {
                     //framework-free version
+#if NOWEBVIEW
+                    link = "https://github.com/Kamil118/MLGG-Launcher/releases/latest/download/MLGG.Launcher_dotnet10_nowebview.exe";
+#else
                     link = "https://github.com/Kamil118/MLGG-Launcher/releases/latest/download/MLGG.Launcher_dotnet10.exe";
+#endif
                 }
                 else
                 {
                     //standalone version
+#if NOWEBVIEW
+                    link = "https://github.com/Kamil118/MLGG-Launcher/releases/latest/download/MLGG.Launcher_nowebview.exe";
+#else
                     link = "https://github.com/Kamil118/MLGG-Launcher/releases/latest/download/MLGG.Launcher.exe";
+#endif
                 }
 
                 githubButton.Content = "Updating...";
@@ -776,6 +756,18 @@ namespace MLGG_Launcher
         private void HideNotificationButton(object sender, RoutedEventArgs e)
         {
             notificationBlock.Visibility = Visibility.Collapsed;
+        }
+
+        private void Window_KeyDown(object sender, KeyEventArgs e)
+        {
+            if(e.Key == Key.Escape)
+            {
+                cancelKeyWasPressed = true;
+                if (currentMainAction == mainButtonAction.run)
+                {
+                    setMainAction(mainButtonAction.run);
+                }
+            }
         }
     }
 }
