@@ -5,7 +5,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:local="clr-namespace:MLGG_Launcher"
         mc:Ignorable="d"
-        Title="Muv Luv Girls Garden Updater (Alpha Edition v6)" Height="540" Width="960" Closing="Window_Closing" ContentRendered="Window_ContentRendered">
+        Title="Muv Luv Girls Garden Updater (Alpha Edition v7)" Height="540" Width="960" Closing="Window_Closing" ContentRendered="Window_ContentRendered" KeyDown="Window_KeyDown">
 
 
     <Grid x:Name="rootGrid">
@@ -78,7 +78,7 @@
         <Grid Grid.Column="0" HorizontalAlignment="Left" x:Name="notificationBlock" Visibility="Hidden" Grid.ColumnSpan="2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
             <TextBox Grid.Column="0" Margin="10,10,0,0" TextWrapping="Wrap" Text="Lorem ipsum dolor sit amet, consectetur adipiscing elit. Aliquam vitae leo blandit leo semper rutrum. Fusce id lobortis enim, eu luctus nulla. Praesent neque arcu, consequat sit amet vehicula at, dictum a metus. Proin non nisl purus. Etiam blandit laoreet eros, molestie suscipit sem imperdiet non. Nam aliquam, metus et pulvinar tincidunt, arcu mi placerat mi, nec vehicula odio dui at enim. Nulla ultrices, diam ultrices ullamcorper posuere, enim nisl volutpat elit, congue feugiat nisi risus non lorem. Nullam arcu purus, elementum ornare mollis ut, consectetur eu dui. Sed est velit, semper sed neque et, malesuada ultrices sem. Morbi et consequat est, sed convallis diam. Cras gravida risus ipsum, id vulputate lacus venenatis sed." 
                        VerticalAlignment="Top" Background="#99000000" Foreground="White" BorderThickness="0" IsReadOnly="True" />
